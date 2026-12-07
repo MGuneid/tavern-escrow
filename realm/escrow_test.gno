@@ -461,3 +461,158 @@ func TestRejectSubmissionEmptyReasonPanicsAndReservesState(cur realm, t *testing
 		t.Fatalf("milestone should remain InReview after rejected RejectSubmission")
 	}
 }
+
+func TestRegressionMilestoneSumOverflowCannotDrainPool(cur realm, t *testing.T) {
+	resetStateForTest(cur)
+	victim := sponsorAddr()
+	attacker := builder2Addr()
+
+	victimID := fundBountyAs(cur, victim, "Victim Pool", "Legitimate escrowed funds", "Audit", "1000000000", 1_000_000_000)
+	if victimID != 1 || TotalEscrowedUgnot() != 1_000_000_000 {
+		t.Fatalf("unexpected victim bounty setup")
+	}
+
+	assertPanics(t, func() {
+		fundBountyAs(
+			cur,
+			attacker,
+			"Overflow Drain Attempt",
+			"Attempt int64 wrap in milestone sum",
+			"M0,M1,M2,M3,M4,M5,M6,M7,M8,M9",
+			"1000000000,9223372036854775807,9223372035854775812,1,1,1,1,1,1,1",
+			10,
+		)
+	})
+
+	if BountyCount() != 1 || TotalEscrowedUgnot() != 1_000_000_000 {
+		t.Fatalf("overflow attempt mutated state: count=%d escrowed=%d", BountyCount(), TotalEscrowedUgnot())
+	}
+	assertSolvency(t)
+}
+
+func TestRegressionRenderHugeIDsNeverPanic(cur realm, t *testing.T) {
+	resetStateForTest(cur)
+	sp := sponsorAddr()
+	b1 := builder1Addr()
+
+	id := fundBountyAs(cur, sp, "Render Bounds", "Huge uint64 id check", "M0", "250000", 250_000)
+	testing.SetRealm(testing.NewUserRealm(b1))
+	SubmitMilestone(cross(cur), id, 0, "https://example.com/pr/10", sampleSha)
+	testing.SetRealm(testing.NewUserRealm(sp))
+	ApproveAndPayMilestone(cross(cur), id, 0)
+
+	hugeIDs := []string{
+		"18446744073709551615",
+		"9223372036854775808",
+	}
+	for _, hid := range hugeIDs {
+		bOut := Render("bounty/" + hid)
+		if !strings.Contains(bOut, "Bounty not found") {
+			t.Fatalf("expected safe not-found page for bounty/%s, got: %s", hid, bOut)
+		}
+		rOut := Render("receipt/" + hid)
+		if !strings.Contains(rOut, "Audit receipt not found") {
+			t.Fatalf("expected safe not-found page for receipt/%s, got: %s", hid, rOut)
+		}
+	}
+
+	assertLocalPanics(t, func() {
+		GetBountySummary(18446744073709551615)
+	})
+	assertLocalPanics(t, func() {
+		GetReceipt(18446744073709551615)
+	})
+}
+
+func TestRegressionMarkdownLinksNeutralised(cur realm, t *testing.T) {
+	resetStateForTest(cur)
+	sp := sponsorAddr()
+	b1 := builder1Addr()
+
+	id := fundBountyAs(
+		cur,
+		sp,
+		"[Click](https://evil.example) | <b>tag</b>",
+		"Summary # heading ![img](https://evil.example/x.png)\n[phish](https://evil.example)",
+		"[Ms](https://evil.example)",
+		"500000",
+		500_000,
+	)
+
+	home := Render("")
+	if strings.Contains(home, "[Click](https://evil.example)") || strings.Contains(home, "<b>tag</b>") {
+		t.Fatalf("home render leaked raw markdown/html: %s", home)
+	}
+
+	testing.SetRealm(testing.NewUserRealm(b1))
+	SubmitMilestone(cross(cur), id, 0, "https://example.com/pr/2|bad`tick", sampleSha)
+	testing.SetRealm(testing.NewUserRealm(sp))
+	RejectSubmission(cross(cur), id, 0, "Needs fix [bad](https://evil.example)\n| pipe")
+
+	bountyPage := Render("bounty/1")
+	for _, raw := range []string{
+		"[Click](https://evil.example)",
+		"[phish](https://evil.example)",
+		"![img](https://evil.example/x.png)",
+		"[Ms](https://evil.example)",
+		"[bad](https://evil.example)",
+		"<b>tag</b>",
+	} {
+		if strings.Contains(bountyPage, raw) {
+			t.Fatalf("bounty page leaked unescaped %q: %s", raw, bountyPage)
+		}
+	}
+
+	testing.SetRealm(testing.NewUserRealm(b1))
+	SubmitMilestone(cross(cur), id, 0, "https://example.com/pr/2|safe`ok", sampleSha)
+	testing.SetRealm(testing.NewUserRealm(sp))
+	ApproveAndPayMilestone(cross(cur), id, 0)
+
+	receiptPage := Render("receipt/1")
+	if strings.Contains(receiptPage, "`safe`ok`") || strings.Contains(receiptPage, "pr/2|safe") {
+		t.Fatalf("receipt code cell leaked pipe/backtick: %s", receiptPage)
+	}
+
+	unknownPage := Render("unknown/[Verify](https://evil.example)")
+	if strings.Contains(unknownPage, "[Verify](https://evil.example)") {
+		t.Fatalf("not-found render reflected raw markdown link: %s", unknownPage)
+	}
+}
+
+func TestRegressionStrayCoinRejectedAndBoundsEnforced(cur realm, t *testing.T) {
+	resetStateForTest(cur)
+	sp := sponsorAddr()
+	b1 := builder1Addr()
+
+	// Stray non-ugnot coin attached alongside exact ugnot must panic.
+	rAddr := realmAddr()
+	testing.IssueCoins(rAddr, chain.NewCoins(chain.NewCoin(DenomUgnot, 1000), chain.NewCoin("ufoo", 777)))
+	testing.SetRealm(testing.NewUserRealm(sp))
+	testing.SetOriginCaller(sp)
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(DenomUgnot, 1000), chain.NewCoin("ufoo", 777)))
+	assertPanics(t, func() {
+		CreateBounty(cross(cur), "Stray Coin", "Must reject ufoo", "M0", "1000")
+	})
+
+	// Milestone title exceeding MaxMilestoneTitleLen (80) must panic.
+	assertPanics(t, func() {
+		fundBountyAs(cur, sp, "Title Bound", "Summary", strings.Repeat("a", MaxMilestoneTitleLen+1), "1000", 1000)
+	})
+
+	// Milestone amount exceeding MaxMilestoneUgnot must panic.
+	assertPanics(t, func() {
+		fundBountyAs(cur, sp, "Amount Bound", "Summary", "M0", "1000000000000001", 0)
+	})
+
+	// RejectSubmission reason exceeding MaxReasonLen (300) must panic cleanly.
+	id := fundBountyAs(cur, sp, "Reason Bound", "Valid bounty", "M0", "1000", 1000)
+	testing.SetRealm(testing.NewUserRealm(b1))
+	SubmitMilestone(cross(cur), id, 0, "https://example.com/pr/9", sampleSha)
+	testing.SetRealm(testing.NewUserRealm(sp))
+	assertPanics(t, func() {
+		RejectSubmission(cross(cur), id, 0, strings.Repeat("r", MaxReasonLen+1))
+	})
+	if mustGetBounty(id).Milestones[0].Status != MsInReview {
+		t.Fatalf("expected milestone to stay InReview after overlong reason panic")
+	}
+}

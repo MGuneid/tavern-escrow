@@ -1,4 +1,4 @@
-# TavernEscrow — Non-Custodial Milestone Bounty Escrow & SHA-256 Receipts on Gno.land
+# TavernEscrow — On-Chain Milestone Bounty Escrow & SHA-256 Receipts on Gno.land
 
 **Track Target:** Gno.land Gnome Tavern Hackathon (DoraHacks)  
 **Module:** `gno.land/r/tavernescrow/escrow` (`gno = "0.9"`, tested on `gno v1.8.1`)  
@@ -7,7 +7,7 @@
 
 > **Naming Compliance:** Project name (`TavernEscrow`) intentionally avoids starting with `"Gno"` per the Gnome Tavern hackathon naming policy.
 
-TavernEscrow is a non-custodial Gno realm that locks `ugnot` per milestone, gates submissions behind sponsor approval with verified 64-hex SHA-256 deliverable digests, emits immutable cryptographic payout receipts (`AuditReceipt`), and renders a navigable multi-page UI directly through `gnoweb` (`Render`).
+TavernEscrow is a deterministic Gno realm that locks `ugnot` per milestone, gates submissions behind sponsor approval with verified 64-hex SHA-256 deliverable digests, emits immutable cryptographic payout receipts (`AuditReceipt`), and renders a navigable multi-page UI directly through `gnoweb` (`Render`).
 
 ---
 
@@ -56,11 +56,11 @@ flowchart LR
 
 ## Security & Design Guarantees
 
-1. **Direct EOA Guard on Funding (`CreateBounty`):** Checks `cur.Previous().IsUserCall()` and validates `unsafe.OriginSend().AmountOf("ugnot")` matches the exact CSV milestone sum, paired with `banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") >= escrowedUgnot + sentUgnot`.
-2. **Checks-Effects-Interactions Payouts:** `ApproveAndPayMilestone` and `RefundUnpaidMilestones` flip milestone statuses (`MsPaid` / `MsRefunded`), decrement `escrowedUgnot`, and append the `AuditReceipt` before invoking `banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(...)`.
-3. **In-Review Protection:** `RefundUnpaidMilestones` skips `MsInReview` and `MsPaid` milestones so sponsors cannot claw back funds after a builder submits deliverables while work is under review.
+1. **Direct EOA & Exact Single-Coin Guard (`CreateBounty`):** Checks `cur.Previous().IsUserCall()`, validates `unsafe.OriginSend()` contains a single `ugnot` coin (rejecting stray altcoins) equal to the exact CSV milestone sum, enforces per-milestone bounds (`1..1,000,000,000,000,000 ugnot`, max `10` milestones, overflow-safe `math.MaxInt64` checks), and verifies `banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") >= escrowedUgnot + sentUgnot`.
+2. **Checks-Effects-Interactions & Per-Bounty Solvency:** `ApproveAndPayMilestone` and `RefundUnpaidMilestones` enforce both global `escrowedUgnot` and per-bounty solvency (`b.TotalUgnot - b.PaidUgnot - b.RefundedUgnot`), flip milestone statuses (`MsPaid` / `MsRefunded`), decrement `escrowedUgnot`, and record any `AuditReceipt` before invoking `banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(...)`. Unsigned `uint64` lookups guard against `int(id)` signed overflow.
+3. **In-Review Refund Separation & Open-Submission Model:** `RefundUnpaidMilestones` only refunds `MsOpen` milestones and never sweeps `MsInReview` or `MsPaid` milestones directly. By design for this MVP, `SubmitMilestone` accepts any non-sponsor caller (open permissionless submission), and sponsors may still reject an `MsInReview` deliverable via `RejectSubmission` (reason bounded `1..300` chars) before calling `RefundUnpaidMilestones` (a future governance/timelock module can add an arbitration delay).
 4. **Canonical SHA-256 Receipts & Events:** `computeReceiptDigest` hashes `receiptID|bountyID|milestoneIdx|builder|amountUgnot|artifactSha256|blockHeight`, backed by structured `chain.Emit` events (`BountyCreated`, `MilestoneSubmitted`, `MilestonePaid`, `MilestoneRejected`, `BountyRefunded`).
-5. **Markdown Injection Hardening:** `sanitizeMdCell` strips/escapes `|`, newlines, and backticks in user-supplied titles, summaries, URIs, and rejection reasons rendered into Markdown tables.
+5. **Markdown Injection Hardening & Dynamic Paths:** `sanitizeMdCell` neutralizes/escapes `\ < > [ ] ( ) ! * _ # ~ |` plus backticks (`sanitizeMdCode` for code spans) and flattens newlines/tabs across stored and reflected paths; `render.gno` derives links and `gnokey` snippets dynamically via `unsafe.CurrentRealm().PkgPath()`.
 
 ---
 
@@ -73,7 +73,7 @@ cd realm
 gno test -v .
 ```
 
-All **13/13** tests in `realm/escrow_test.gno` verify end-to-end multi-milestone flows, reject/resubmit, partial refunds, in-review protection, non-sponsor authorization rejections, self-submit blocking, double-approve blocking, malformed SHA-256/funding rejections, non-EOA proxy rejection, `MaxMilestones` (10) bounds, and all `gnoweb` `Render` routes.
+All **17/17** tests in `realm/escrow_test.gno` verify end-to-end multi-milestone flows, reject/resubmit, partial refunds, in-review refund separation, non-sponsor authorization rejections, self-submit blocking, double-approve blocking, milestone-sum overflow defense, huge-ID `Render` safety, Markdown injection neutralization, stray-coin/bounds rejections, non-EOA proxy rejection, `MaxMilestones` (10) bounds, and all `gnoweb` `Render` routes.
 
 ### Run Local Dev Node & Preview (`gnodev`)
 
@@ -83,13 +83,13 @@ gnodev local -paths ./realm
 
 Then open the local `gnoweb` URL shown in your terminal to browse `/r/tavernescrow/escrow`.
 
-> Note: Before deploying to the public Gno.land testnet, update the namespace in `realm/gnomod.toml` and `realmLinkBase` / CLI snippet in `realm/render.gno` if deploying under your own registered `gno.land/r/<handle>/...` user namespace (see [SUBMISSION.md](SUBMISSION.md)).
+> Note: Before deploying to the public Gno.land testnet, update `module` in `realm/gnomod.toml` to `gno.land/r/<your-g1-address>/escrow` (package name `escrow` must match the last path segment for `gno lint` cleanly) and update `realmAddr()` in `realm/escrow_test.gno` (see [SUBMISSION.md](SUBMISSION.md)). `realm/render.gno` derives `gnoweb` links and CLI snippets automatically from `unsafe.CurrentRealm().PkgPath()`.
 
 ---
 
 ## AI-Assisted Development Disclosure
 
-Built during the Gnome Tavern hackathon window with local AI-assisted code generation and verification (`Bounty Team Local`), with all realm logic, state invariants, and 13 Gno VM tests compiled and executed locally against official `gnolang/gno v1.8.1`.
+Built during the Gnome Tavern hackathon window with local AI-assisted code generation and cross-AI adversarial verification (`Bounty Team Local`), with all realm logic, state invariants, `gno lint`, and 17 Gno VM tests compiled and executed locally against official `gnolang/gno v1.8.1`.
 
 ## License
 

@@ -3,13 +3,17 @@ package escrow
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strconv"
 	"strings"
 )
 
 const (
-	DenomUgnot    = "ugnot"
-	MaxMilestones = 10
+	DenomUgnot           = "ugnot"
+	MaxMilestones        = 10
+	MaxMilestoneUgnot    = int64(1_000_000_000_000_000)
+	MaxMilestoneTitleLen = 80
+	MaxReasonLen         = 300
 )
 
 type BountyStatus string
@@ -100,12 +104,15 @@ func parseMilestonesCSV(titlesCSV, amountsCSV string) ([]Milestone, int64) {
 	for i := range rawTitles {
 		title := strings.TrimSpace(rawTitles[i])
 		amtStr := strings.TrimSpace(rawAmounts[i])
-		if title == "" {
-			panic("milestone title cannot be empty")
+		if title == "" || len(title) > MaxMilestoneTitleLen {
+			panic("milestone title must be 1.." + strconv.Itoa(MaxMilestoneTitleLen) + " chars")
 		}
 		amt, err := strconv.ParseInt(amtStr, 10, 64)
-		if err != nil || amt <= 0 {
-			panic("milestone amount must be positive integer ugnot")
+		if err != nil || amt <= 0 || amt > MaxMilestoneUgnot {
+			panic("milestone amount must be positive integer ugnot within bound")
+		}
+		if sum > math.MaxInt64-amt {
+			panic("milestone sum overflows int64")
 		}
 		milestones[i] = Milestone{
 			Index:       i,

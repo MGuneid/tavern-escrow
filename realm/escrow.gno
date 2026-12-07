@@ -5,6 +5,7 @@ import (
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -20,22 +21,20 @@ var (
 )
 
 func mustGetBounty(bountyID uint64) *Bounty {
-	if bountyID == 0 || int(bountyID) > len(bounties) {
+	if bountyID == 0 || bountyID > uint64(len(bounties)) {
 		panic("bounty not found: " + strconv.FormatUint(bountyID, 10))
 	}
 	return bounties[bountyID-1]
 }
 
 func refreshBountyStatus(b *Bounty) {
-	var hasOpen, hasInReview, hasPaid, hasRefunded bool
+	var hasOpen, hasInReview, hasRefunded bool
 	for i := range b.Milestones {
 		switch b.Milestones[i].Status {
 		case MsOpen:
 			hasOpen = true
 		case MsInReview:
 			hasInReview = true
-		case MsPaid:
-			hasPaid = true
 		case MsRefunded:
 			hasRefunded = true
 		}
@@ -44,9 +43,7 @@ func refreshBountyStatus(b *Bounty) {
 		b.Status = StatusInReview
 	} else if hasOpen {
 		b.Status = StatusOpen
-	} else if hasRefunded && !hasPaid {
-		b.Status = StatusRefunded
-	} else if hasRefunded && hasPaid {
+	} else if hasRefunded {
 		b.Status = StatusRefunded
 	} else {
 		b.Status = StatusCompleted
@@ -74,9 +71,13 @@ func CreateBounty(
 	}
 
 	milestones, sumUgnot := parseMilestonesCSV(milestoneTitlesCSV, milestoneAmountsCSV)
-	sentUgnot := unsafe.OriginSend().AmountOf(DenomUgnot)
-	if sentUgnot <= 0 || sentUgnot != sumUgnot {
+	sentCoins := unsafe.OriginSend()
+	sentUgnot := sentCoins.AmountOf(DenomUgnot)
+	if len(sentCoins) != 1 || sentCoins[0].Denom != DenomUgnot || sentUgnot <= 0 || sentUgnot != sumUgnot {
 		panic("attached ugnot must exactly equal sum of milestone amounts")
+	}
+	if escrowedUgnot > math.MaxInt64-sumUgnot {
+		panic("global escrow limit exceeded")
 	}
 
 	// Verify actual realm bank balance covers prior escrowed funds plus this deposit.
@@ -164,8 +165,11 @@ func ApproveAndPayMilestone(cur realm, bountyID uint64, milestoneIdx int) string
 	if ms.Status != MsInReview {
 		panic("milestone must be InReview to approve")
 	}
-	if ms.AmountUgnot <= 0 || escrowedUgnot < ms.AmountUgnot {
+	if ms.AmountUgnot <= 0 || escrowedUgnot < ms.AmountUgnot || ms.AmountUgnot > b.TotalUgnot-b.PaidUgnot-b.RefundedUgnot {
 		panic("escrow accounting invariant violated")
+	}
+	if totalPaidUgnot > math.MaxInt64-ms.AmountUgnot {
+		panic("lifetime payout limit exceeded")
 	}
 
 	receiptID := nextReceiptID
@@ -231,8 +235,8 @@ func RejectSubmission(cur realm, bountyID uint64, milestoneIdx int, reason strin
 		panic("milestone is not InReview")
 	}
 	cleanReason := strings.TrimSpace(reason)
-	if cleanReason == "" {
-		panic("rejection reason required")
+	if cleanReason == "" || len(cleanReason) > MaxReasonLen {
+		panic("rejection reason must be 1.." + strconv.Itoa(MaxReasonLen) + " chars")
 	}
 
 	ms.Status = MsOpen
@@ -270,7 +274,7 @@ func RefundUnpaidMilestones(cur realm, bountyID uint64) int64 {
 	if refundAmt <= 0 {
 		panic("no open unpaid milestones available to refund")
 	}
-	if escrowedUgnot < refundAmt {
+	if escrowedUgnot < refundAmt || refundAmt > b.TotalUgnot-b.PaidUgnot-b.RefundedUgnot {
 		panic("escrow accounting invariant violated")
 	}
 
@@ -317,7 +321,7 @@ func GetBountySummary(bountyID uint64) string {
 }
 
 func GetReceipt(receiptID uint64) string {
-	if receiptID == 0 || int(receiptID) > len(receipts) {
+	if receiptID == 0 || receiptID > uint64(len(receipts)) {
 		panic("receipt not found: " + strconv.FormatUint(receiptID, 10))
 	}
 	r := receipts[receiptID-1]
