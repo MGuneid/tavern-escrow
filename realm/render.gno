@@ -2,7 +2,6 @@ package escrow
 
 import (
 	"chain/banker"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -198,6 +197,18 @@ type addrStat struct {
 	count int
 }
 
+func sortAddrStats(items []addrStat) {
+	for i := 1; i < len(items); i++ {
+		cur := items[i]
+		j := i - 1
+		for j >= 0 && (items[j].ugnot < cur.ugnot || (items[j].ugnot == cur.ugnot && items[j].addr > cur.addr)) {
+			items[j+1] = items[j]
+			j--
+		}
+		items[j+1] = cur
+	}
+}
+
 func renderStats() string {
 	var sb strings.Builder
 	sb.WriteString("# TavernEscrow Leaderboard\n\n")
@@ -234,23 +245,13 @@ func renderStats() string {
 	for _, v := range sponsorMap {
 		sponsors = append(sponsors, *v)
 	}
-	sort.Slice(sponsors, func(i, j int) bool {
-		if sponsors[i].ugnot != sponsors[j].ugnot {
-			return sponsors[i].ugnot > sponsors[j].ugnot
-		}
-		return sponsors[i].addr < sponsors[j].addr
-	})
+	sortAddrStats(sponsors)
 
 	builders := make([]addrStat, 0, len(builderMap))
 	for _, v := range builderMap {
 		builders = append(builders, *v)
 	}
-	sort.Slice(builders, func(i, j int) bool {
-		if builders[i].ugnot != builders[j].ugnot {
-			return builders[i].ugnot > builders[j].ugnot
-		}
-		return builders[i].addr < builders[j].addr
-	})
+	sortAddrStats(builders)
 
 	sb.WriteString("## Top Builders Earned\n\n")
 	if len(builders) == 0 {
