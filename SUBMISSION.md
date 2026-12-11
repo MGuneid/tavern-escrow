@@ -5,7 +5,7 @@
 - **Deadline:** Dec 17/18, 2026 (confirm exact cutoff on DoraHacks detail page)
 - **Prize Pool:** `$40,000 GNOT` (`$10,000` upfront across 16 winners + `$30,000` Builder Retention)
 - **Naming Compliance:** Project is named **`TavernEscrow`** (explicitly does **not** start with `"Gno"` per Gnome Tavern rules).
-- **Public GitHub repo slot:** `<GITHUB_REPO_URL>`
+- **Public GitHub repo slot:** `https://github.com/MGuneid/tavern-escrow`
 - **Live Gno.land testnet deployment slot:** `<TESTNET_REALM_URL>`
 - **Demo video slot (`<= 3 min`):** `<VIDEO_URL>`
 
@@ -25,7 +25,7 @@
    - **Native `gnoweb` UI:** Zero external frontend servers required — `Render("")`, `Render("bounty/<id>")`, `Render("receipts")`, `Render("receipt/<id>")`, and `Render("stats")` serve sanitized Markdown dashboards (`sanitizeMdCell` / `sanitizeMdCode`, dynamic `runtime.CurrentRealm().PkgPath()` routing, safe huge-ID bounds) directly on-chain.
    - **Verified Quality:** Backed by 17 passing `gno test -v .` tests and clean `gno lint .` on official Gno `v1.8.1` covering solvency, overflow & stray-coin defense, Markdown hardening, access control, edge-case boundaries, and every `gnoweb` route.
 5. **Links to Fill Before Submitting:**
-   - **GitHub Repository:** `<GITHUB_REPO_URL>`
+   - **GitHub Repository:** `https://github.com/MGuneid/tavern-escrow`
    - **Deployed Gno.land Testnet Realm (`gnoweb` URL):** `<TESTNET_REALM_URL>`
    - **Demo Video (<= 3 min):** `<VIDEO_URL>`
 
